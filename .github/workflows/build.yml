@@ -1,27 +1,63 @@
-name: Build APK
+name: Build ERFAN DOWNLOAD APK
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths: ['**.zip', '.github/workflows/**']
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Unzip project zip
+        run: |
+          ZIP=$(find . -iname 'ERFAN*.zip' | sort -V | tail -n 1)
+          [ -n "$ZIP" ] || ZIP=$(find . -iname '*.zip' | sort -V | tail -n 1)
+          [ -n "$ZIP" ] || { echo "No zip file in the repository. Upload it first."; exit 1; }
+          echo "Using $ZIP"
+          unzip -q "$ZIP" -d src
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: true
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Unzip
-        run: unzip -q ERFAN_DOWNLOAD_2*.zip -d src
-      - name: Build
-        run: gradle -p src/ERFAN_DOWNLOAD assembleDebug --no-daemon --stacktrace
+
+      - name: Restore signing key
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEY" || { echo "Secret KEYSTORE_BASE64 is missing"; exit 1; }
+          echo "$KEY" | base64 -d > src/ERFAN_DOWNLOAD/app/release.keystore
+
+      - name: Build APK
+        env:
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle -p src/ERFAN_DOWNLOAD assembleRelease --no-daemon --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
           name: ERFAN-DOWNLOAD-apk
-          path: src/ERFAN_DOWNLOAD/app/build/outputs/apk/debug/*.apk
+          path: src/ERFAN_DOWNLOAD/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publish release for in-app update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -oP 'versionCode \K\d+' src/ERFAN_DOWNLOAD/app/build.gradle)
+          gh release view "v$V" || gh release create "v$V" src/ERFAN_DOWNLOAD/app/build/outputs/apk/release/*.apk --title "v$V" --notes "ERFAN DOWNLOAD"
